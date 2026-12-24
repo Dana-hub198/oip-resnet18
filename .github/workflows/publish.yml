@@ -2,8 +2,11 @@ name: publish
 
 # Publishes the Docker image of the OIP server to the GitHub Container Registry:
 #
-#   ghcr.io/dana-hub198/oip-resnet18:latest
+#   ghcr.io/dana-hub198/oip-resnet18:latest    HW1 image (server 1.0.0, model version "1")
+#   ghcr.io/dana-hub198/oip-resnet18:1.0.0     same image
 #   ghcr.io/dana-hub198/oip-resnet18:sha-<commit>
+#
+# The image is multi-architecture: linux/amd64 and linux/arm64.
 #
 # Run it manually (Actions -> publish -> Run workflow) or push a tag v*.
 # The registry link that is printed at the end of the job is what goes into
@@ -32,6 +35,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up QEMU (for linux/arm64 images)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to ghcr.io
@@ -45,9 +53,13 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          # linux/arm64 as well: an amd64-only image runs under emulation on
+          # Apple Silicon, where inference is far slower than the checker waits.
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: |
             ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:1.0.0
             ${{ env.IMAGE_NAME }}:sha-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -59,7 +71,7 @@ jobs:
           echo "- Тип: rest" >> "$GITHUB_STEP_SUMMARY"
           echo "- Имя-модели: resnet18" >> "$GITHUB_STEP_SUMMARY"
           echo "- Порт: 8080" >> "$GITHUB_STEP_SUMMARY"
-          echo ""
+          echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "${{ env.IMAGE_NAME }}:latest"
           echo "${{ env.IMAGE_NAME }}:sha-${{ github.sha }}"
 
