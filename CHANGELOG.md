@@ -4,6 +4,12 @@
 
 Initial release.
 
+* Images are built for **linux/amd64 and linux/arm64** (QEMU in the publish workflow):
+  an amd64-only image runs under emulation on Apple Silicon and inference times out.
+* Default worker count (`WEB_CONCURRENCY`) respects the container's cgroup CPU quota,
+  CPU affinity and memory limit (`_default_workers()` in `app/config.py`): a container
+  limited to one CPU or to a small memory limit starts one worker instead of four.
+
 * OIP v2 REST API on FastAPI/uvicorn (`/v2`, `/v1` aliases, `:predict` aliases, `/docs`,
   `/openapi.json`): server metadata, live/ready probes, model list/metadata/ready, inference.
 * OIP gRPC service (`inference.GRPCInferenceService`, all six RPCs) sharing the process and

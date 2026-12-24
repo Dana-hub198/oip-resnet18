@@ -3,7 +3,8 @@
 ResNet-18 (ImageNet-1k) served over the **Open Inference Protocol (OIP) v2** — REST and gRPC —
 with an inference engine written in pure NumPy (no onnxruntime, no PyTorch, no Pillow).
 
-* One container: HTTP `:8080` and gRPC `:5001`, non-root, read-only model baked in.
+* One container: HTTP `:8080` and gRPC `:5001`, non-root, read-only model baked in;
+  published for `linux/amd64` and `linux/arm64` (runs natively on Apple Silicon).
 * Small dependency set (`fastapi`, `uvicorn`, `grpcio`, `protobuf`, `onnx`, `numpy` and their few
   transitive dependencies); no compiler toolchain, no CUDA, no onnxruntime.
 * Every malformed request gets the OIP error object `{"error": "..."}` and an HTTP 4xx —

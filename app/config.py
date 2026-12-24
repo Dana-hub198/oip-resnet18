@@ -44,6 +44,83 @@ def _env_bool(name: str, default: bool) -> bool:
     raise ValueError(f"environment variable {name} must be a boolean, got {raw!r}")
 
 
+def _cgroup_cpu_limit() -> float | None:
+    """CPU limit set by the container runtime (``docker --cpus``), if any.
+
+    ``os.cpu_count()`` ignores cgroup quotas: on a 16-core host a container
+    limited to one CPU still sees 16, and the server would start 4 worker
+    processes - each loading its own copy of the model - on a single core.
+    """
+    try:  # cgroup v2: "200000 100000" (quota period) or "max 100000"
+        with open("/sys/fs/cgroup/cpu.max", encoding="ascii") as fh:
+            quota, period = fh.read().split()[:2]
+        if quota != "max":
+            return int(quota) / int(period)
+        return None
+    except (OSError, ValueError):
+        pass
+    try:  # cgroup v1: cpu.cfs_quota_us / cpu.cfs_period_us
+        with open("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", encoding="ascii") as fh:
+            quota = int(fh.read())
+        with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="ascii") as fh:
+            period = int(fh.read())
+        if quota > 0 and period > 0:
+            return quota / period
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _cgroup_memory_limit() -> int | None:
+    """Memory limit set by the container runtime (``docker --memory``), in bytes."""
+    try:  # cgroup v2
+        with open("/sys/fs/cgroup/memory.max", encoding="ascii") as fh:
+            value = fh.read().strip()
+        if value != "max":
+            return int(value)
+        return None
+    except (OSError, ValueError):
+        pass
+    try:  # cgroup v1: reports a huge number (unlimited) when no limit is set
+        with open("/sys/fs/cgroup/memory/memory.limit_in_bytes", encoding="ascii") as fh:
+            value = int(fh.read().strip())
+        if 0 < value < (1 << 60):
+            return value
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+# Resident memory of one worker process with the model loaded, measured with
+# WEB_CONCURRENCY=4: ~185 MB per worker.  Used only to keep the default worker
+# count inside a container memory limit.
+_WORKER_RSS_BYTES = 256 * 1024 * 1024
+
+
+def _default_workers() -> int:
+    """One worker per usable core, capped at 4, and never more than the
+    container's memory limit can hold.
+
+    Each worker loads its own copy of the model (~185 MB RSS).  In a container
+    limited to e.g. 512 MB four workers would be OOM-killed, so when a memory
+    limit is set the worker count is capped by it.
+    """
+    limit = _cgroup_cpu_limit()
+    if limit is not None:
+        available = int(limit)
+    else:
+        try:
+            available = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            available = os.cpu_count() or 1
+    workers = max(1, min(4, available))
+
+    memory = _cgroup_memory_limit()
+    if memory is not None:
+        workers = max(1, min(workers, int(memory * 0.75 // _WORKER_RSS_BYTES)))
+    return workers
+
+
 def _default_model_path() -> str:
     candidates = [Path("/models/model.onnx"), _REPO_ROOT / "models" / "model.onnx"]
     for candidate in candidates:
@@ -82,9 +159,10 @@ class Settings:
             grpc_port=_env_int("GRPC_PORT", 5001, minimum=0),
             http_port=_env_int("HTTP_PORT", 8080, minimum=0),
             log_level=_env_str("LOG_LEVEL", "info"),
-            # One HTTP/gRPC worker process per core, capped at 4.  Each worker
-            # loads its own copy of the (45 MB) model, so 4 workers cost well
-            # under 1 GB of RAM in total.
-            workers=_env_int("WEB_CONCURRENCY", min(4, os.cpu_count() or 1), minimum=1),
+            # One HTTP/gRPC worker process per usable core (cgroup CPU quota and
+            # CPU affinity are respected) and never more than the container
+            # memory limit can hold, capped at 4.  Each worker loads its own
+            # copy of the model (~185 MB RSS).
+            workers=_env_int("WEB_CONCURRENCY", _default_workers(), minimum=1),
             access_log=_env_bool("ACCESS_LOG", False),
         )
