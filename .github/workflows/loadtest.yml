@@ -40,9 +40,11 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install runtime dependencies (generator runs on the host)
+        # loadtest/loadtest.py speaks HTTP with httpx, which lives in the dev
+        # requirements (the runtime requirements keep the image lean).
         run: |
           python -m pip install -q --upgrade pip
-          python -m pip install -q -r requirements.txt
+          python -m pip install -q -r requirements.txt "httpx>=0.27,<1"
 
       - name: Build the image
         run: docker build -t oip-resnet18:load .
