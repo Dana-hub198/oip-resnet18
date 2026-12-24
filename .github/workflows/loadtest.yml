@@ -1,160 +1,160 @@
 name: loadtest
 
-# Только вручную: для нагрузочного тестирования требуется стабильная машина, а сам процесс занимает несколько минут.
-# Запускает контейнер на сервере (4 виртуальных ЦП) и воспроизводит ту же матрицу, которая
-# использовалась для создания docs/LOADTEST.md, а затем загружает необработанные результаты в формате JSON в качестве артефактов.
+# Manual only: a load test needs a stable machine and takes a few minutes.
+# Runs the container on the runner (4 vCPU) and replays the same matrix that
+# produced docs/LOADTEST.md, then uploads the raw JSON results as artefacts.
 
 on:
- workflow_dispatch:
- inputs:
- duration:
- description: "Duration of each scenario, seconds"
- required: false
- default: "20"
- sustained:
- description: "Duration of the sustained run, seconds"
- required: false
- default: "60"
- concurrency:
- description: "Comma-separated client counts for the sweep"
- required: false
- default: "1,2,4,8"
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: "Duration of each scenario, seconds"
+        required: false
+        default: "20"
+      sustained:
+        description: "Duration of the sustained run, seconds"
+        required: false
+        default: "60"
+      concurrency:
+        description: "Comma-separated client counts for the sweep"
+        required: false
+        default: "1,2,4,8"
 
 permissions:
- contents: read
+  contents: read
 
 env:
- PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
- loadtest:
- runs-on: ubuntu-24.04
- timeout-minutes: 40
- steps:
- - uses: actions/checkout@v4
+  loadtest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
 
- - uses: actions/setup-python@v5
- with:
- python-version: "3.12"
- cache: pip
- cache-dependency-path: requirements.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
- - name: Установить зависимости среды выполнения (генератор запускается на хосте)
- run: |
- python -m pip install -q --upgrade pip
- python -m pip install -q -r requirements.txt
+      - name: Install runtime dependencies (generator runs on the host)
+        run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q -r requirements.txt
 
- - name: Сборка образа
- run: docker build -t oip-resnet18:load .
+      - name: Build the image
+        run: docker build -t oip-resnet18:load .
 
- - name: Среда
- run: |
- nproc
- free -m
- docker run --rm --entrypoint python --cpus=4 --memory=4g oip-resnet18:load -c "import os; print('cpus:', os.cpu_count())"
+      - name: Environment
+        run: |
+          nproc
+          free -m
+          docker run --rm --entrypoint python --cpus=4 --memory=4g oip-resnet18:load -c "import os; print('cpus:', os.cpu_count())"
 
- - name: Запустить контейнер (4 процессора, 4 ГиБ)
- выполнить: | 
- docker run -d --имя oip -p 8080:8080 -p 5001:5001 --процессоры = 4 --память = 4g oip-resnet18: загрузка 
- для i в $(seq 1 90); do 
- если curl -fsS http://127.0.0.1:8080/v2/health/ready > /dev / null; затем break; fi 
- переход в режим ожидания 1 
-готово 
- журналы docker -хвост 20 oip
- PID=$(docker inspect -f '{{.State.Pid}}' oip)
- echo "$PID" > server.pid
- cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
+      - name: Start the container (4 CPUs, 4 GiB)
+        run: |
+          docker run -d --name oip -p 8080:8080 -p 5001:5001 --cpus=4 --memory=4g oip-resnet18:load
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8080/v2/health/ready > /dev/null; then break; fi
+            sleep 1
+          done
+          docker logs --tail 20 oip
+          PID=$(docker inspect -f '{{.State.Pid}}' oip)
+          echo "$PID" > server.pid
+          cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
 
- - name: Sweep over concurrency
- env:
- DURATION: ${{ inputs.duration }}
- CONCURRENCY: ${{ inputs.concurrency }}
- run: |
- mkdir -p loadtest/results
- for c in ${CONCURRENCY//,/ }; do
- python loadtest/monitor.py --pid-file server.pid --out "loadtest/results/infer-c${c}-resources.json" &
- MON=$!
- python loadtest/loadtest.py --concurrency "$c" --duration "$DURATION" --name "infer-c${c}" --output "loadtest/results/infer-c${c}.json"
- kill -TERM "$MON" 2>/dev/null || true
- wait "$MON" 2>/dev/null || true
- done
+      - name: Sweep over concurrency
+        env:
+          DURATION: ${{ inputs.duration }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+        run: |
+          mkdir -p loadtest/results
+          for c in ${CONCURRENCY//,/ }; do
+            python loadtest/monitor.py --pid-file server.pid --out "loadtest/results/infer-c${c}-resources.json" &
+            MON=$!
+            python loadtest/loadtest.py --concurrency "$c" --duration "$DURATION" --name "infer-c${c}" --output "loadtest/results/infer-c${c}.json"
+            kill -TERM "$MON" 2>/dev/null || true
+            wait "$MON" 2>/dev/null || true
+          done
 
- - name: Смешанный, метаданные и недействительный трафик
- env:
- DURATION: ${{ inputs.duration }}
- run: |
- python loadtest/monitor.py --pid-file server.pid --out loadtest/results/mix-c4-resources.json & MON=$!
- python loadtest/loadtest.py --concurrency 4 --duration "$DURATION" --mix infer:0.8,metadata:0.15,ready:0.05 --name mix-c4 --output loadtest/results/mix-c4.json
- kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
+      - name: Mixed, metadata and invalid traffic
+        env:
+          DURATION: ${{ inputs.duration }}
+        run: |
+          python loadtest/monitor.py --pid-file server.pid --out loadtest/results/mix-c4-resources.json & MON=$!
+          python loadtest/loadtest.py --concurrency 4 --duration "$DURATION" --mix infer:0.8,metadata:0.15,ready:0.05 --name mix-c4 --output loadtest/results/mix-c4.json
+          kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
 
- python loadtest/monitor.py --pid-file server.pid --out loadtest/results/metadata-c4-resources.json & MON=$!
- python loadtest/loadtest.py --concurrency 4 --duration 10 --kind metadata --name metadata-c4 --output loadtest/results/metadata-c4.json
- kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
+          python loadtest/monitor.py --pid-file server.pid --out loadtest/results/metadata-c4-resources.json & MON=$!
+          python loadtest/loadtest.py --concurrency 4 --duration 10 --kind metadata --name metadata-c4 --output loadtest/results/metadata-c4.json
+          kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
 
- python loadtest/monitor.py --pid-file server.pid --out loadtest/results/invalid-c4-resources.json & MON=$!
- python loadtest/loadtest.py --concurrency 4 --duration 10 --kind invalid --name invalid-c4 --output loadtest/results/invalid-c4.json
- kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
+          python loadtest/monitor.py --pid-file server.pid --out loadtest/results/invalid-c4-resources.json & MON=$!
+          python loadtest/loadtest.py --concurrency 4 --duration 10 --kind invalid --name invalid-c4 --output loadtest/results/invalid-c4.json
+          kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
 
- for b in 4 8; do
- python loadtest/monitor.py --pid-file server.pid --out "loadtest/results/batch${b}-c2-resources.json" & MON=$!
- python loadtest/loadtest.py --concurrency 2 --duration 15 --batch "$b" --name "batch${b}-c2" --output "loadtest/results/batch${b}-c2.json"
- kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
- done
+          for b in 4 8; do
+            python loadtest/monitor.py --pid-file server.pid --out "loadtest/results/batch${b}-c2-resources.json" & MON=$!
+            python loadtest/loadtest.py --concurrency 2 --duration 15 --batch "$b" --name "batch${b}-c2" --output "loadtest/results/batch${b}-c2.json"
+            kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
+          done
 
- - name: Sustained run
- env:
- SUSTAINED: ${{ inputs.sustained }}
- run: |
- python loadtest/monitor.py --pid-file server.pid --out loadtest/results/sustained-c4-resources.json & MON=$!
- python loadtest/loadtest.py --concurrency 4 --duration "$SUSTAINED" --name sustained-c4 --output loadtest/results/sustained-c4.json
- kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
+      - name: Sustained run
+        env:
+          SUSTAINED: ${{ inputs.sustained }}
+        run: |
+          python loadtest/monitor.py --pid-file server.pid --out loadtest/results/sustained-c4-resources.json & MON=$!
+          python loadtest/loadtest.py --concurrency 4 --duration "$SUSTAINED" --name sustained-c4 --output loadtest/results/sustained-c4.json
+          kill -TERM "$MON" 2>/dev/null || true; wait "$MON" 2>/dev/null || true
 
- - name: Журнал сервера и статистика контейнера
- if: always()
- run: |
- docker logs --tail 200 oip || true
- docker stats --no-stream oip || true
+      - name: Server log and container stats
+        if: always()
+        run: |
+          docker logs --tail 200 oip || true
+          docker stats --no-stream oip || true
 
- - name: Сбой при возникновении ошибок в любом сценарии
- run: |
- python - <<'EOF'
- import json, pathlib, sys
- bad = []
- for path in sorted(pathlib.Path("loadtest/results").glob("*.json")):
- if path.name.endswith("-resources.json"):
- continue
- data = json.loads(path.read_text())
- print(f"{path.name:24s} rps={data['rps']:7.2f} errors={data['errors']} p95={data['latency_ms']['p95']:.0f}ms")
- if data["errors"]:
- bad.append(path.name)
- if bad:
- print("scenarios with errors:", bad, file=sys.stderr)
- sys.exit(1)
- EOF
+      - name: Fail if any scenario reported errors
+        run: |
+          python - <<'EOF'
+          import json, pathlib, sys
+          bad = []
+          for path in sorted(pathlib.Path("loadtest/results").glob("*.json")):
+              if path.name.endswith("-resources.json"):
+                  continue
+              data = json.loads(path.read_text())
+              print(f"{path.name:24s} rps={data['rps']:7.2f} errors={data['errors']} p95={data['latency_ms']['p95']:.0f}ms")
+              if data["errors"]:
+                  bad.append(path.name)
+          if bad:
+              print("scenarios with errors:", bad, file=sys.stderr)
+              sys.exit(1)
+          EOF
 
- - name: Загрузить результаты
- if: always()
- uses: actions/upload-artifact@v4
- with:
- name: loadtest-results
- path: loadtest/results/*.json
- if-no-files-found: warn
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loadtest-results
+          path: loadtest/results/*.json
+          if-no-files-found: warn
 
- - name: Перестроить отчет на основе свежих результатов
- run: |
- python -m pip install -q matplotlib
- python loadtest/make_report.py
+      - name: Rebuild the report from the fresh results
+        run: |
+          python -m pip install -q matplotlib
+          python loadtest/make_report.py
 
- - name: Загрузить отчет
- if: always()
- uses: actions/upload-artifact@v4
- with:
- name: loadtest-report
- path: |
- docs/LOADTEST.md
- docs/img/*.png
- if-no-files-found: warn
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loadtest-report
+          path: |
+            docs/LOADTEST.md
+            docs/img/*.png
+          if-no-files-found: warn
 
- - name: Остановить контейнер
- if: always()
- run: docker rm -f oip || true
+      - name: Stop the container
+        if: always()
+        run: docker rm -f oip || true
