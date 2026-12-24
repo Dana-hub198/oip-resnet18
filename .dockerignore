@@ -1,0 +1,30 @@
+# Keep the build context small and deterministic.
+.git
+.github
+.gitignore
+.venv
+.pytest_cache
+.ruff_cache
+.coverage
+coverage.xml
+htmlcov
+__pycache__
+*.py[cod]
+*.egg-info
+
+# The model is fetched (and checksum-verified) inside the build, not copied in.
+models
+*.onnx
+
+# Not needed at runtime.
+tests
+loadtest
+docs
+Makefile
+Dockerfile
+.dockerignore
+docker-compose.yml
+requirements-dev.txt
+README.md
+CHANGELOG.md
+LICENSE

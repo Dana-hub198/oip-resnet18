@@ -1,0 +1,35 @@
+{
+  "name": "resnet18",
+  "version": "1",
+  "platform": "onnx_onnxv1",
+  "description": "ResNet-18 image classifier (ImageNet-1k, 1000 classes), exported to ONNX by onnx-community.",
+  "source": {
+    "type": "huggingface",
+    "repo": "onnx-community/resnet-18-ONNX",
+    "revision": "5b2b88278d2ab543fabb5b55218caf8682ffc91c",
+    "file": "onnx/model.onnx",
+    "size_bytes": 46762109,
+    "sha256": "5d931fd0ec2c626c3b1256563ab7482b374bad0dd6be586d5344a70bc303e08e",
+    "url": "https://huggingface.co/onnx-community/resnet-18-ONNX"
+  },
+  "preprocessing": {
+    "note": "The server consumes an already pre-processed NCHW tensor: pixel values scaled to [0, 1] and normalised with the ImageNet mean/std below. The output is the raw 1000-way logits vector (apply softmax for probabilities).",
+    "resize": [224, 224],
+    "mean": [0.485, 0.456, 0.406],
+    "std": [0.229, 0.224, 0.225]
+  },
+  "inputs": [
+    {
+      "name": "pixel_values",
+      "datatype": "FP32",
+      "shape": [-1, 3, 224, 224]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "logits",
+      "datatype": "FP32",
+      "shape": [-1, 1000]
+    }
+  ]
+}

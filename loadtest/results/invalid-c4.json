@@ -1,0 +1,127 @@
+{
+  "name": "invalid-c4",
+  "concurrency": 4,
+  "duration_s": 10.0,
+  "requests": 9045,
+  "ok": 9045,
+  "errors": 0,
+  "rps": 904.05,
+  "status_codes": {
+    "400": 9045
+  },
+  "error_samples": [],
+  "latency_ms": {
+    "min": 1.66,
+    "mean": 4.41,
+    "p50": 4.03,
+    "p90": 5.65,
+    "p95": 6.23,
+    "p99": 7.92,
+    "max": 32.9
+  },
+  "per_second": [
+    {
+      "second": 0,
+      "rps": 927,
+      "p50_ms": 3.94,
+      "p95_ms": 5.12
+    },
+    {
+      "second": 1,
+      "rps": 938,
+      "p50_ms": 3.98,
+      "p95_ms": 5.74
+    },
+    {
+      "second": 2,
+      "rps": 982,
+      "p50_ms": 3.9,
+      "p95_ms": 4.99
+    },
+    {
+      "second": 3,
+      "rps": 917,
+      "p50_ms": 4.08,
+      "p95_ms": 6.07
+    },
+    {
+      "second": 4,
+      "rps": 833,
+      "p50_ms": 4.3,
+      "p95_ms": 6.88
+    },
+    {
+      "second": 5,
+      "rps": 834,
+      "p50_ms": 4.34,
+      "p95_ms": 6.57
+    },
+    {
+      "second": 6,
+      "rps": 832,
+      "p50_ms": 4.47,
+      "p95_ms": 6.79
+    },
+    {
+      "second": 7,
+      "rps": 914,
+      "p50_ms": 3.97,
+      "p95_ms": 6.23
+    },
+    {
+      "second": 8,
+      "rps": 949,
+      "p50_ms": 3.92,
+      "p95_ms": 5.48
+    },
+    {
+      "second": 9,
+      "rps": 915,
+      "p50_ms": 4.05,
+      "p95_ms": 5.98
+    },
+    {
+      "second": 10,
+      "rps": 4,
+      "p50_ms": 4.7,
+      "p95_ms": 5.47
+    }
+  ],
+  "target": "http://127.0.0.1:8080",
+  "model": "resnet18",
+  "kind": "invalid",
+  "batch": null,
+  "request_bytes": null,
+  "payload_elements": null,
+  "server": "oip-resnet18",
+  "server_version": "1.0.0",
+  "model_metadata": {
+    "name": "resnet18",
+    "versions": [
+      "1"
+    ],
+    "platform": "onnx_onnxv1",
+    "inputs": [
+      {
+        "name": "pixel_values",
+        "datatype": "FP32",
+        "shape": [
+          -1,
+          3,
+          224,
+          224
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "logits",
+        "datatype": "FP32",
+        "shape": [
+          -1,
+          1000
+        ]
+      }
+    ]
+  }
+}

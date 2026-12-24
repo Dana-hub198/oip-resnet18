@@ -1,0 +1,151 @@
+{
+  "name": "batch8-c2",
+  "concurrency": 2,
+  "duration_s": 15.91,
+  "requests": 22,
+  "ok": 22,
+  "errors": 0,
+  "rps": 1.38,
+  "status_codes": {
+    "200": 22
+  },
+  "error_samples": [],
+  "latency_ms": {
+    "min": 1219.63,
+    "mean": 1426.63,
+    "p50": 1419.86,
+    "p90": 1516.98,
+    "p95": 1525.79,
+    "p99": 1661.71,
+    "max": 1697.76
+  },
+  "per_second": [
+    {
+      "second": 1,
+      "rps": 2,
+      "p50_ms": 1592.6,
+      "p95_ms": 1687.24
+    },
+    {
+      "second": 2,
+      "rps": 1,
+      "p50_ms": 1423.69,
+      "p95_ms": 1423.69
+    },
+    {
+      "second": 3,
+      "rps": 1,
+      "p50_ms": 1526.1,
+      "p95_ms": 1526.1
+    },
+    {
+      "second": 4,
+      "rps": 2,
+      "p50_ms": 1422.02,
+      "p95_ms": 1427.4
+    },
+    {
+      "second": 5,
+      "rps": 1,
+      "p50_ms": 1460.38,
+      "p95_ms": 1460.38
+    },
+    {
+      "second": 6,
+      "rps": 1,
+      "p50_ms": 1490.52,
+      "p95_ms": 1490.52
+    },
+    {
+      "second": 7,
+      "rps": 2,
+      "p50_ms": 1466.67,
+      "p95_ms": 1514.59
+    },
+    {
+      "second": 8,
+      "rps": 1,
+      "p50_ms": 1298.35,
+      "p95_ms": 1298.35
+    },
+    {
+      "second": 9,
+      "rps": 2,
+      "p50_ms": 1442.47,
+      "p95_ms": 1467.53
+    },
+    {
+      "second": 10,
+      "rps": 1,
+      "p50_ms": 1393.46,
+      "p95_ms": 1393.46
+    },
+    {
+      "second": 11,
+      "rps": 2,
+      "p50_ms": 1423.5,
+      "p95_ms": 1440.38
+    },
+    {
+      "second": 12,
+      "rps": 1,
+      "p50_ms": 1361.54,
+      "p95_ms": 1361.54
+    },
+    {
+      "second": 13,
+      "rps": 1,
+      "p50_ms": 1397.12,
+      "p95_ms": 1397.12
+    },
+    {
+      "second": 14,
+      "rps": 2,
+      "p50_ms": 1399.63,
+      "p95_ms": 1422.44
+    },
+    {
+      "second": 15,
+      "rps": 2,
+      "p50_ms": 1270.41,
+      "p95_ms": 1316.11
+    }
+  ],
+  "target": "http://127.0.0.1:8080",
+  "model": "resnet18",
+  "kind": "infer",
+  "batch": 8,
+  "request_bytes": 7092643,
+  "payload_elements": 1204224,
+  "server": "oip-resnet18",
+  "server_version": "1.0.0",
+  "model_metadata": {
+    "name": "resnet18",
+    "versions": [
+      "1"
+    ],
+    "platform": "onnx_onnxv1",
+    "inputs": [
+      {
+        "name": "pixel_values",
+        "datatype": "FP32",
+        "shape": [
+          -1,
+          3,
+          224,
+          224
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "logits",
+        "datatype": "FP32",
+        "shape": [
+          -1,
+          1000
+        ]
+      }
+    ]
+  }
+}

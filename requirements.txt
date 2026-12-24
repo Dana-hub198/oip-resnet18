@@ -1,0 +1,10 @@
+# Runtime dependencies of the inference server.
+# Deliberately minimal: no onnxruntime, no torch, no pillow, no numpy-adjacent
+# image stack.  The dependency tree is: fastapi -> starlette -> anyio ->
+# pydantic; uvicorn -> h11, click; grpcio -> protobuf; onnx -> numpy.
+fastapi>=0.115,<2
+uvicorn>=0.30,<2
+grpcio>=1.86.1,<2
+protobuf>=7.35.1,<8
+onnx>=1.17,<2
+numpy>=1.26,<3

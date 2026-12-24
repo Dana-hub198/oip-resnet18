@@ -1,0 +1,187 @@
+{
+  "name": "infer-c4",
+  "concurrency": 4,
+  "duration_s": 20.15,
+  "requests": 222,
+  "ok": 222,
+  "errors": 0,
+  "rps": 11.01,
+  "status_codes": {
+    "200": 222
+  },
+  "error_samples": [],
+  "latency_ms": {
+    "min": 278.1,
+    "mean": 362.05,
+    "p50": 350.28,
+    "p90": 416.28,
+    "p95": 436.66,
+    "p99": 493.26,
+    "max": 521.54
+  },
+  "per_second": [
+    {
+      "second": 0,
+      "rps": 10,
+      "p50_ms": 324.48,
+      "p95_ms": 353.51
+    },
+    {
+      "second": 1,
+      "rps": 13,
+      "p50_ms": 331.95,
+      "p95_ms": 346.67
+    },
+    {
+      "second": 2,
+      "rps": 12,
+      "p50_ms": 336.9,
+      "p95_ms": 351.34
+    },
+    {
+      "second": 3,
+      "rps": 11,
+      "p50_ms": 316.18,
+      "p95_ms": 381.36
+    },
+    {
+      "second": 4,
+      "rps": 12,
+      "p50_ms": 339.17,
+      "p95_ms": 373.49
+    },
+    {
+      "second": 5,
+      "rps": 10,
+      "p50_ms": 352.07,
+      "p95_ms": 380.09
+    },
+    {
+      "second": 6,
+      "rps": 13,
+      "p50_ms": 336.98,
+      "p95_ms": 405.85
+    },
+    {
+      "second": 7,
+      "rps": 11,
+      "p50_ms": 346.85,
+      "p95_ms": 404.61
+    },
+    {
+      "second": 8,
+      "rps": 11,
+      "p50_ms": 354.97,
+      "p95_ms": 378.34
+    },
+    {
+      "second": 9,
+      "rps": 11,
+      "p50_ms": 344.74,
+      "p95_ms": 401.81
+    },
+    {
+      "second": 10,
+      "rps": 12,
+      "p50_ms": 364.21,
+      "p95_ms": 425.15
+    },
+    {
+      "second": 11,
+      "rps": 10,
+      "p50_ms": 368.48,
+      "p95_ms": 386.63
+    },
+    {
+      "second": 12,
+      "rps": 10,
+      "p50_ms": 404.43,
+      "p95_ms": 445.01
+    },
+    {
+      "second": 13,
+      "rps": 11,
+      "p50_ms": 399.5,
+      "p95_ms": 419.6
+    },
+    {
+      "second": 14,
+      "rps": 10,
+      "p50_ms": 373.04,
+      "p95_ms": 415.27
+    },
+    {
+      "second": 15,
+      "rps": 10,
+      "p50_ms": 354.51,
+      "p95_ms": 493.1
+    },
+    {
+      "second": 16,
+      "rps": 11,
+      "p50_ms": 368.95,
+      "p95_ms": 445.72
+    },
+    {
+      "second": 17,
+      "rps": 10,
+      "p50_ms": 392.14,
+      "p95_ms": 432.86
+    },
+    {
+      "second": 18,
+      "rps": 11,
+      "p50_ms": 372.12,
+      "p95_ms": 499.56
+    },
+    {
+      "second": 19,
+      "rps": 9,
+      "p50_ms": 359.73,
+      "p95_ms": 471.96
+    },
+    {
+      "second": 20,
+      "rps": 4,
+      "p50_ms": 333.24,
+      "p95_ms": 476.16
+    }
+  ],
+  "target": "http://127.0.0.1:8080",
+  "model": "resnet18",
+  "kind": "infer",
+  "batch": 1,
+  "request_bytes": 886729,
+  "payload_elements": 150528,
+  "server": "oip-resnet18",
+  "server_version": "1.0.0",
+  "model_metadata": {
+    "name": "resnet18",
+    "versions": [
+      "1"
+    ],
+    "platform": "onnx_onnxv1",
+    "inputs": [
+      {
+        "name": "pixel_values",
+        "datatype": "FP32",
+        "shape": [
+          -1,
+          3,
+          224,
+          224
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "logits",
+        "datatype": "FP32",
+        "shape": [
+          -1,
+          1000
+        ]
+      }
+    ]
+  }
+}
