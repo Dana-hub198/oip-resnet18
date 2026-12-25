@@ -1,0 +1,11 @@
+{
+  "id": "db-example-1",
+  "parameters": {
+    "feature_id": "img-zeros"
+  },
+  "outputs": [
+    {
+      "name": "logits"
+    }
+  ]
+}

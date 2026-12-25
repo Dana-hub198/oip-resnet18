@@ -1,0 +1,15 @@
+# The volume with the model file. Filled once by the Job model-download and
+# mounted read-only into every inference replica (see 04-deployment.yaml).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: inference-data
+  labels:
+    app: inference
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

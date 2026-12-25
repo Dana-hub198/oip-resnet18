@@ -1,0 +1,132 @@
+# Two replicas of the OIP inference server.
+#   * image is pinned to the immutable tag 1.0.0 (never :latest)
+#   * MODEL_NAME / MODEL_PATH come from the ConfigMap inference-config
+#   * the model file is read from the PVC inference-data, mounted read-only
+#   * DB credentials come from the Secret inference-db
+#   * readiness = model loaded (503 until then), liveness = process alive
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference
+  labels:
+    app: inference
+    app.kubernetes.io/name: inference
+    app.kubernetes.io/part-of: oip-resnet18
+  annotations:
+    kubernetes.io/change-cause: "inference 1.0.0 (model version 1)"
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: inference
+  template:
+    metadata:
+      labels:
+        app: inference
+        app.kubernetes.io/name: inference
+    spec:
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      # Both replicas read the same RWO volume: prefer to keep them on one node.
+      affinity:
+        podAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: inference
+      containers:
+        - name: inference
+          image: ghcr.io/dana-hub198/oip-resnet18:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: grpc
+              containerPort: 5001
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: inference-config
+          env:
+            - name: MODEL_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: inference-config
+                  key: MODEL_NAME
+            - name: MODEL_PATH
+              valueFrom:
+                configMapKeyRef:
+                  name: inference-config
+                  key: MODEL_PATH
+            - name: DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: POSTGRES_DB
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: POSTGRES_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: POSTGRES_PASSWORD
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          # Ready only after the model has been loaded from MODEL_PATH.
+          readinessProbe:
+            httpGet:
+              path: /v2/health/ready
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            timeoutSeconds: 2
+            successThreshold: 1
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /v2/health/live
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: inference-data
+              mountPath: /data
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: inference-data
+          persistentVolumeClaim:
+            claimName: inference-data
+            readOnly: true
+        - name: tmp
+          emptyDir: {}

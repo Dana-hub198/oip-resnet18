@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["OIPError", "BadRequest", "NotFound"]
+__all__ = ["OIPError", "BadRequest", "NotFound", "NotReady", "Unavailable"]
 
 
 class OIPError(Exception):
@@ -28,3 +28,17 @@ class BadRequest(OIPError):
 class NotFound(OIPError):
     def __init__(self, message: str) -> None:
         super().__init__(message, status_code=404)
+
+
+class NotReady(OIPError):
+    """503: the model is not loaded (yet) - the readiness probe must fail."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=503)
+
+
+class Unavailable(OIPError):
+    """503: an external dependency (the feature store) cannot be used."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=503)

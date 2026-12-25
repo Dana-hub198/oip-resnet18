@@ -1,0 +1,94 @@
+# Test feature database: PostgreSQL with the table "features" (see 08-...).
+# Not part of the model serving path: it only backs requests that carry
+# parameters.feature_id. Credentials come from the Secret inference-db.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: inference-db-data
+  labels:
+    app: inference-db
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 512Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inference-db
+  labels:
+    app: inference-db
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: inference-db
+  template:
+    metadata:
+      labels:
+        app: inference-db
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: pg
+              containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: inference-db
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-p", "5432"]
+            initialDelaySeconds: 3
+            periodSeconds: 3
+            timeoutSeconds: 2
+            failureThreshold: 10
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-p", "5432"]
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 2
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: db-data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: db-data
+          persistentVolumeClaim:
+            claimName: inference-db-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference-db
+  labels:
+    app: inference-db
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  type: ClusterIP
+  selector:
+    app: inference-db
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+      protocol: TCP

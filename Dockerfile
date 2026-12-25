@@ -58,8 +58,17 @@ RUN python /usr/local/bin/fetch_model.py \
 # --------------------------------------------------------------------------- #
 FROM base AS runtime
 
+# Two published image versions differ only in their metadata (upgrade/rollback
+# exercise of HW2):
+#   docker build --build-arg APP_VERSION=2.0.0 --build-arg MODEL_VERSION=2 -t oip-resnet18:2.0.0 .
+# GET /v2 reports SERVER_VERSION as "version", GET /v2/models/<name> reports
+# MODEL_VERSION in "versions".
+ARG APP_VERSION=1.0.0
+ARG MODEL_VERSION=1
+
 LABEL org.opencontainers.image.title="oip-resnet18" \
       org.opencontainers.image.description="ResNet-18 image classifier served over the Open Inference Protocol (OIP v2), HTTP and gRPC" \
+      org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.vendor="oip-resnet18" \
       org.opencontainers.image.base.name="docker.io/library/python:${PYTHON_VERSION}-slim-bookworm"
@@ -80,7 +89,9 @@ ENV PATH=/opt/venv/bin:$PATH \
     GRPC_ENABLED=1 \
     MAX_CONCURRENCY=2 \
     LOG_LEVEL=info \
-    ACCESS_LOG=0
+    ACCESS_LOG=0 \
+    SERVER_VERSION=${APP_VERSION} \
+    MODEL_VERSION=${MODEL_VERSION}
 
 # Non-root runtime user (fixed uid/gid so volume permissions are predictable).
 RUN groupadd --system --gid 10001 app \

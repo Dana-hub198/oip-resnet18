@@ -1,0 +1,41 @@
+# Horizontal Pod Autoscaler by CPU: 2 replicas at rest, up to 3 under load.
+# Needs metrics-server in the cluster. CPU utilization is relative to the
+# container's CPU request (250m), so 60% means ~150m per pod.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: inference
+  labels:
+    app: inference
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: inference
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30
+    scaleDown:
+      # Short window: after the load is removed the Deployment returns to 2
+      # replicas within a minute or two.
+      stabilizationWindowSeconds: 30
+      selectPolicy: Max
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 30

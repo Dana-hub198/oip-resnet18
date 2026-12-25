@@ -1,0 +1,38 @@
+# SQL for the test feature database, applied by the Job inference-db-init.
+#
+# Table features:
+#   id          - feature_id used in an inference request (parameters.feature_id)
+#   datatype    - OIP datatype of the model input tensor (FP32 for ResNet-18)
+#   shape       - tensor shape, e.g. {1,3,224,224}
+#   data        - flattened tensor values (150528 floats for one 3x224x224 input)
+#
+# Three rows are seeded: img-zeros (all 0.0), img-half (all 0.5) and
+# img-gradient (horizontal gradient in [-1, 1]).  A request with
+# {"parameters": {"feature_id": "img-zeros"}} feeds the row to the model;
+# changing the row (examples/db-change-features.sql) changes the answer.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inference-db-sql
+  labels:
+    app: inference-db
+    app.kubernetes.io/part-of: oip-resnet18
+data:
+  schema.sql: |
+    CREATE TABLE IF NOT EXISTS features (
+        id          TEXT PRIMARY KEY,
+        description TEXT NOT NULL DEFAULT '',
+        datatype    TEXT NOT NULL DEFAULT 'FP32',
+        shape       INTEGER[] NOT NULL,
+        data        REAL[] NOT NULL
+    );
+  seed.sql: |
+    INSERT INTO features (id, description, datatype, shape, data)
+    VALUES
+      ('img-zeros', 'all-zero input: 3x224x224 zeros', 'FP32', ARRAY[1, 3, 224, 224],
+       ARRAY(SELECT 0.0::real FROM generate_series(1, 150528))),
+      ('img-half', 'all-half input: 3x224x224 filled with 0.5', 'FP32', ARRAY[1, 3, 224, 224],
+       ARRAY(SELECT 0.5::real FROM generate_series(1, 150528))),
+      ('img-gradient', 'horizontal gradient in [-1, 1]', 'FP32', ARRAY[1, 3, 224, 224],
+       ARRAY(SELECT (((g % 224) / 223.0) * 2.0 - 1.0)::real FROM generate_series(0, 150527) AS g))
+    ON CONFLICT (id) DO NOTHING;

@@ -5,14 +5,14 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
 from .engine import GraphError, OnnxNumpyRuntime
-from .errors import BadRequest, NotFound, OIPError
+from .errors import BadRequest, NotFound, NotReady, OIPError
 from .tensors import (
     OIP_TO_NUMPY,
     TensorSpec,
@@ -23,7 +23,7 @@ from .tensors import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["ModelCard", "ModelService"]
+__all__ = ["ModelCard", "ModelService", "ServiceHolder"]
 
 
 @dataclass(frozen=True)
@@ -217,8 +217,47 @@ class ModelService:
 
         requested = self._requested_outputs(payload.get("outputs"))
         outputs = self._run(feeds, requested)
+        return self._build_response(payload.get("id"), outputs)
 
-        request_id = payload.get("id")
+    def infer_from_features(
+        self,
+        feature_id: str,
+        datatype: str,
+        shape: Sequence[int],
+        values: Sequence[float],
+        payload: Any,
+    ) -> dict[str, Any]:
+        """Run inference on a feature vector loaded from the feature store.
+
+        The request body carries ``parameters.feature_id`` instead of
+        ``inputs``; the vector comes from PostgreSQL (table ``features``) and
+        is fed to the model's (single) input tensor.  Only the fields ``id``,
+        ``outputs`` and ``parameters`` of the body are used.
+        """
+        if not isinstance(payload, Mapping):
+            raise BadRequest("request body must be a JSON object")
+        specs = list(self.card.inputs)
+        if len(specs) != 1:
+            raise BadRequest("feature-store inference needs a model with exactly one input tensor")
+        spec = specs[0]
+        if datatype != spec.datatype:
+            raise BadRequest(
+                f"feature {feature_id!r}: datatype must be {spec.datatype!r}, the feature store row has {datatype!r}"
+            )
+        dims = validate_shape(spec, list(shape), max_batch_size=self.max_batch_size, tensor_name=spec.name)
+        arr = np.asarray(values, dtype=OIP_TO_NUMPY[spec.datatype]).ravel()
+        feeds = {spec.name: finalize_array(spec, dims, arr, tensor_name=spec.name)}
+        requested = self._requested_outputs(payload.get("outputs"))
+        outputs = self._run(feeds, requested)
+        response = self._build_response(payload.get("id"), outputs)
+        parameters = payload.get("parameters")
+        echoed = {str(k): v for k, v in parameters.items()} if isinstance(parameters, Mapping) else {}
+        echoed["feature_source"] = "postgres"
+        echoed["feature_id"] = feature_id
+        response["parameters"] = echoed
+        return response
+
+    def _build_response(self, request_id: Any, outputs: Mapping[str, np.ndarray]) -> dict[str, Any]:
         response: dict[str, Any] = {
             "model_name": self.card.name,
             "model_version": self.card.version,
@@ -311,3 +350,125 @@ class ModelService:
             [{"name": name} for name in requested_outputs] if requested_outputs else None
         )
         return self._run(feeds, requested)
+
+
+class ServiceHolder:
+    """Holds the :class:`ModelService` and loads it lazily.
+
+    On Kubernetes the model file arrives on a PersistentVolume *after* the pod
+    has started (a Job downloads it), so the server has to come up before the
+    file exists: liveness answers immediately, readiness stays false until the
+    model is loaded, and then flips to true without a restart.
+
+    The holder exposes the same interface as :class:`ModelService`; every
+    delegated call raises :class:`NotReady` (HTTP 503) while the model is not
+    loaded yet.
+    """
+
+    def __init__(
+        self,
+        loader: Callable[[], ModelService] | None = None,
+        *,
+        service: ModelService | None = None,
+        retry_interval: float = 1.0,
+    ) -> None:
+        if (loader is None) == (service is None):
+            raise TypeError("ServiceHolder needs exactly one of loader= or service=")
+        self._loader = loader
+        self._service: ModelService | None = service
+        self._retry_interval = retry_interval
+        self._error: str | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    # ------------------------------------------------------------------ #
+    # loading
+    # ------------------------------------------------------------------ #
+
+    def load(self) -> None:
+        """First load attempt.  A missing model file starts the retry thread;
+        any other failure (corrupt model, bad card) is raised immediately."""
+        if self._loader is None:
+            return
+        try:
+            self._service = self._loader()
+        except FileNotFoundError as exc:
+            self._error = str(exc)
+            logger.info("model is not available yet (%s); waiting with retries", exc)
+            self._thread = threading.Thread(target=self._watch, name="model-loader", daemon=True)
+            self._thread.start()
+
+    def _watch(self) -> None:
+        while not self._stop.wait(self._retry_interval):
+            try:
+                self._service = self._loader()
+            except FileNotFoundError as exc:
+                self._error = str(exc)
+                continue
+            except Exception as exc:  # a file that is still being written / corrupt
+                logger.exception("could not load the model; will retry")
+                self._error = str(exc)
+                continue
+            logger.info("model loaded: %s", self._service.card.name)
+            return
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    # ------------------------------------------------------------------ #
+    # state
+    # ------------------------------------------------------------------ #
+
+    @property
+    def loaded(self) -> bool:
+        return self._service is not None
+
+    @property
+    def error(self) -> str | None:
+        return self._error
+
+    @property
+    def service(self) -> ModelService:
+        if self._service is None:
+            raise NotReady(f"model is not loaded yet: {self._error or 'waiting for the model file'}")
+        return self._service
+
+    # ------------------------------------------------------------------ #
+    # ModelService interface (delegation)
+    # ------------------------------------------------------------------ #
+
+    @property
+    def card(self) -> ModelCard:
+        return self.service.card
+
+    def metadata(self) -> dict[str, Any]:
+        return self.service.metadata()
+
+    def model_list_entry(self) -> dict[str, Any]:
+        return self.service.model_list_entry()
+
+    def check_version(self, name: str, version: str | None) -> None:
+        self.service.check_version(name, version)
+
+    def infer(self, payload: Any) -> dict[str, Any]:
+        return self.service.infer(payload)
+
+    def infer_from_features(
+        self,
+        feature_id: str,
+        datatype: str,
+        shape: Sequence[int],
+        values: Sequence[float],
+        payload: Any,
+    ) -> dict[str, Any]:
+        return self.service.infer_from_features(feature_id, datatype, shape, values, payload)
+
+    def infer_from_arrays(
+        self,
+        tensors: Sequence[tuple[str, Sequence[int], str, np.ndarray]],
+        requested_outputs: Sequence[str] | None = None,
+    ) -> dict[str, np.ndarray]:
+        return self.service.infer_from_arrays(tensors, requested_outputs)

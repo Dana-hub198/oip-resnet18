@@ -1,0 +1,23 @@
+# ClusterIP Service: http://inference:8080 (REST, OIP v2), inference:5001 (gRPC).
+# Reachable by DNS from any Pod in the namespace, e.g.
+#   curl http://inference:8080/v2/health/ready
+apiVersion: v1
+kind: Service
+metadata:
+  name: inference
+  labels:
+    app: inference
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  type: ClusterIP
+  selector:
+    app: inference
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    - name: grpc
+      port: 5001
+      targetPort: grpc
+      protocol: TCP

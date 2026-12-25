@@ -7,3 +7,5 @@ ruff>=0.6
 # Only needed to regenerate app/protos from proto/open_inference_grpc.proto;
 # the generated stubs are committed, so the Docker build does not need it.
 grpcio-tools>=1.86.1,<2
+# Parsing the Kubernetes manifests and check.yaml in tests.
+PyYAML>=6,<7

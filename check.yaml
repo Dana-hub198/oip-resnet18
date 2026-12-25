@@ -1,0 +1,99 @@
+# HW2 checker configuration for the oip-resnet18 Kubernetes deployment.
+# Every path below is relative to the repository root; the manifests live in k8s/.
+#
+# Transport and port of the Service `inference`:
+transport: http                      # http (REST, Open Inference Protocol v2) | grpc
+port: 8080                           # REST; gRPC is 5001 (inference:5001)
+
+# Example inference request (JSON body for POST /v2/models/<MODEL_NAME>/infer):
+request_path: examples/inference-request.json
+example_request: examples/inference-request.json   # alias
+request: examples/inference-request.json           # alias
+request_command: examples/inference-request.sh     # port-forward + curl wrapper of the same request
+
+# Health endpoints used by the probes:
+health_ready: /v2/health/ready
+health_live: /v2/health/live
+
+# Names fixed by the task:
+deployment: inference
+service: inference
+hpa: inference
+configmap: inference-config
+pvc: inference-data
+job: model-download
+secret: inference-db
+
+# Model name / path as they are set in the ConfigMap inference-config:
+model_name: resnet18
+model_path: /data/model.onnx
+
+# Which extra tasks are implemented and how the checker can exercise them:
+selected_extras:
+  - rollback
+  - hpa
+  - db
+
+extras:
+  rollback:
+    enabled: true
+    description: >-
+      Two image versions that differ in metadata.  1.0.0: GET /v2 -> "version": "1.0.0",
+      GET /v2/models/resnet18 -> "versions": ["1"].  2.0.0: "version": "2.0.0", "versions": ["2"].
+      Update: kubectl set image deployment/inference inference=ghcr.io/dana-hub198/oip-resnet18:2.0.0
+      (metadata changes to 2).  Rollback: kubectl rollout undo deployment/inference
+      (metadata returns to 1).
+    deployment: inference
+    container: inference
+    image_from: ghcr.io/dana-hub198/oip-resnet18:1.0.0
+    image_to: ghcr.io/dana-hub198/oip-resnet18:2.0.0
+    update_command: kubectl set image deployment/inference inference=ghcr.io/dana-hub198/oip-resnet18:2.0.0
+    rollback_command: kubectl rollout undo deployment/inference
+    metadata_url: /v2/models/resnet18
+    server_metadata_url: /v2
+    v1:
+      server_version: "1.0.0"
+      model_version: "1"
+    v2:
+      server_version: "2.0.0"
+      model_version: "2"
+
+  hpa:
+    enabled: true
+    name: inference
+    min_replicas: 2
+    max_replicas: 3
+    metric: cpu
+    target_average_utilization: 60
+    description: >-
+      CPU-based HPA on Deployment inference: 2 replicas at rest, 3 under load.
+      Under load (e.g. loadtest/loadtest.py through kubectl port-forward) the CPU
+      utilization exceeds 60% of the 250m request, HPA adds a third replica; after
+      the load stops it scales back to 2 (scaleDown stabilization window 30 s).
+
+  db:
+    enabled: true
+    description: >-
+      The request in example_request has no "inputs": it carries
+      parameters.feature_id, the server reads datatype/shape/data from the
+      PostgreSQL table features (credentials from the Secret inference-db) and
+      feeds the vector to the model.  Changing the row
+      (change_features_sql) changes the model answer for the same request.
+    secret: inference-db
+    secret_keys:
+      database: POSTGRES_DB
+      user: POSTGRES_USER
+      password: POSTGRES_PASSWORD
+    host: inference-db
+    port: 5432
+    database: features
+    table: features
+    feature_id: img-zeros
+    feature_request_parameter: parameters.feature_id
+    columns:
+      id: id
+      datatype: datatype
+      shape: shape
+      features: data
+    example_request: examples/db-inference-request.json
+    change_features_sql: examples/db-change-features.sql

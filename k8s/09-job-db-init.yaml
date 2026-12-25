@@ -1,0 +1,57 @@
+# Creates the features table and seeds it. Waits for PostgreSQL to accept
+# connections, so it does not matter in which order the manifests are applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: inference-db-init
+  labels:
+    app: inference-db-init
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app: inference-db-init
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: psql
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef:
+                name: inference-db
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: inference-db
+                  key: POSTGRES_PASSWORD
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              echo "waiting for PostgreSQL at inference-db:5432 ..."
+              until pg_isready -h inference-db -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; do
+                sleep 1
+              done
+              psql -v ON_ERROR_STOP=1 -h inference-db -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /sql/schema.sql
+              psql -v ON_ERROR_STOP=1 -h inference-db -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /sql/seed.sql
+              psql -h inference-db -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+                -c "SELECT id, datatype, shape, array_length(data, 1) AS features FROM features ORDER BY id"
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+      volumes:
+        - name: sql
+          configMap:
+            name: inference-db-sql

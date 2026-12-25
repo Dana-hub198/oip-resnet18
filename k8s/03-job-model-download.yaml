@@ -1,0 +1,62 @@
+# Loads the ResNet-18 ONNX model onto the PVC inference-data.
+#
+# The runtime image already carries the model at /models/model.onnx (downloaded
+# and SHA-256 verified during the Docker build), so the Job copies it to the
+# volume and verifies the checksum again. The copy goes to a *.part file first
+# and is renamed into place: replicas that are already running never see a
+# half-written file. Re-running the Job is a no-op when the file is already
+# valid ("Новая реплика ... использует те же файлы без повторной загрузки").
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: model-download
+  labels:
+    app: model-download
+    app.kubernetes.io/part-of: oip-resnet18
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app: model-download
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 10001
+      containers:
+        - name: download
+          image: ghcr.io/dana-hub198/oip-resnet18:1.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              MODEL_PATH=/data/model.onnx
+              MODEL_SHA=5d931fd0ec2c626c3b1256563ab7482b374bad0dd6be586d5344a70bc303e08e
+              if [ -f "$MODEL_PATH" ] && echo "$MODEL_SHA  $MODEL_PATH" | sha256sum -c - >/dev/null 2>&1; then
+                echo "model is already on the volume and its checksum is valid - nothing to do"
+                exit 0
+              fi
+              echo "copying the model to the volume /data ..."
+              cp /models/model.onnx "${MODEL_PATH}.part"
+              echo "$MODEL_SHA  ${MODEL_PATH}.part" | sha256sum -c -
+              mv "${MODEL_PATH}.part" "$MODEL_PATH"
+              chmod 0644 "$MODEL_PATH"
+              ls -l "$MODEL_PATH"
+              echo "model is on the volume: $MODEL_PATH"
+          volumeMounts:
+            - name: inference-data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: inference-data
+          persistentVolumeClaim:
+            claimName: inference-data

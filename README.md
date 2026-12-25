@@ -23,6 +23,33 @@ with an inference engine written in pure NumPy (no onnxruntime, no PyTorch, no P
 
 ---
 
+## Kubernetes (HW2)
+
+`k8s/` deploys the service the Kubernetes way — see [`docs/K8S.md`](docs/K8S.md) for the
+full walk-through (criteria, checks, upgrade/rollback, HPA, feature DB):
+
+```bash
+kubectl create namespace hw2
+kubectl apply -n hw2 -f k8s/
+kubectl -n hw2 get pods,hpa,pvc,jobs
+```
+
+| Object | Name | What it is |
+|---|---|---|
+| Deployment | `inference` | 2 replicas of `ghcr.io/dana-hub198/oip-resnet18:1.0.0`, 250m/512Mi → 1 CPU/1Gi, readiness `/v2/health/ready`, liveness `/v2/health/live` |
+| Service | `inference` | ClusterIP, `:8080` REST (http), `:5001` gRPC (grpc) |
+| ConfigMap | `inference-config` | `MODEL_NAME`, `MODEL_PATH` and the other settings |
+| PVC + Job | `inference-data`, `model-download` | the model file on a volume, mounted read-only at `/data` |
+| Secret | `inference-db` | temporary credentials of the test feature DB |
+| HPA | `inference` | CPU 60 %, 2..3 replicas |
+| Deployment/Service/Job | `inference-db`, `inference-db-init` | PostgreSQL with the seeded `features` table |
+
+Extras: two image versions `:1.0.0` / `:2.0.0` (metadata differs: model version "1" vs "2",
+server 1.0.0 vs 2.0.0) for `kubectl set image` / `kubectl rollout undo`; CPU HPA 2→3→2;
+inference from the feature store — a request with `parameters.feature_id`
+(`examples/db-inference-request.json`) is served from PostgreSQL, and changing the
+row (`examples/db-change-features.sql`) changes the answer.
+
 ## Quick start
 
 ### Docker (recommended)

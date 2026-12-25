@@ -1,14 +1,35 @@
 # Changelog
 
-## 1.0.0
-
-Initial release.
+## 2.0.0 — HW2: Kubernetes
 
 * Images are built for **linux/amd64 and linux/arm64** (QEMU in the publish workflow):
   an amd64-only image runs under emulation on Apple Silicon and inference times out.
-* Default worker count (`WEB_CONCURRENCY`) respects the container's cgroup CPU quota,
-  CPU affinity and memory limit (`_default_workers()` in `app/config.py`): a container
-  limited to one CPU or to a small memory limit starts one worker instead of four.
+* Default worker count (`WEB_CONCURRENCY`) respects the cgroup CPU quota and the CPU
+  affinity mask (`_default_workers()` in `app/config.py`): a container limited to one
+  CPU starts one worker instead of four.
+
+* `k8s/` — manifests for Kubernetes: Deployment `inference` (2 replicas, pinned image,
+  CPU/RAM requests and limits, readiness/liveness probes, read-only model volume),
+  ClusterIP Service `inference`, ConfigMap `inference-config`, PVC `inference-data`,
+  Job `model-download`, Secret `inference-db`, HPA `inference` (CPU, 2..3 replicas),
+  PostgreSQL `inference-db` with the seeded `features` table (Job `inference-db-init`),
+  examples and `check.yaml`.
+* `MODEL_NAME`, `MODEL_VERSION`, `SERVER_NAME`, `SERVER_VERSION` environment variables
+  (ConfigMap in Kubernetes): overrides of the model card and of the server metadata.
+* Lazy model loading (`ServiceHolder`): the server starts without `MODEL_PATH`,
+  answers liveness 200 and readiness 503, loads the model in the background as soon
+  as the file appears on the volume — a replica becomes Ready right after the model
+  is downloaded; a model file that never appears is reported in `/v2/health/ready`.
+* Feature store inference (optional): a request with `parameters.feature_id` gets
+  its input tensor from PostgreSQL (`app/feature_store.py`, `psycopg`); the response
+  echoes `parameters.feature_id` and `parameters.feature_source`.
+* Two image versions: `APP_VERSION` / `MODEL_VERSION` build arguments (publish workflow
+  pushes `:1.0.0` → model version "1" and `:2.0.0` → model version "2"; `:latest` = 2.0.0).
+* Docs: `docs/K8S.md`; tests: `tests/test_k8s_features.py`, `tests/test_k8s_manifests.py`.
+
+## 1.0.0
+
+Initial release.
 
 * OIP v2 REST API on FastAPI/uvicorn (`/v2`, `/v1` aliases, `:predict` aliases, `/docs`,
   `/openapi.json`): server metadata, live/ready probes, model list/metadata/ready, inference.

@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import __version__
+
 __all__ = ["Settings"]
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +19,12 @@ _FALSE = {"0", "false", "no", "off"}
 def _env_str(name: str, default: str) -> str:
     value = os.environ.get(name)
     return value if value not in (None, "") else default
+
+
+def _env_optional(name: str) -> str | None:
+    """Like :func:`_env_str`, but ``None`` when the variable is not set."""
+    value = os.environ.get(name)
+    return value if value not in (None, "") else None
 
 
 def _env_int(name: str, default: int, *, minimum: int | None = None) -> int:
@@ -101,9 +109,9 @@ def _default_workers() -> int:
     """One worker per usable core, capped at 4, and never more than the
     container's memory limit can hold.
 
-    Each worker loads its own copy of the model (~185 MB RSS).  In a container
-    limited to e.g. 512 MB four workers would be OOM-killed, so when a memory
-    limit is set the worker count is capped by it.
+    Respects the cgroup CPU quota and the CPU affinity mask when the platform
+    provides them.  Each worker loads its own copy of the model (~185 MB RSS),
+    so a container limited to e.g. 512 MB gets a single worker instead of four.
     """
     limit = _cgroup_cpu_limit()
     if limit is not None:
@@ -145,7 +153,21 @@ class Settings:
     workers: int = 1
     access_log: bool = True
     server_name: str = "oip-resnet18"
-    server_version: str = "1.0.0"
+    server_version: str = __version__
+    # Overrides of the model card (MODEL_NAME / MODEL_VERSION).  ``None`` keeps
+    # whatever the card says.  MODEL_NAME is what the server advertises in the
+    # model metadata and expects in ``/v2/models/<name>`` URLs.
+    model_name: str | None = None
+    model_version: str | None = None
+    # Feature store (PostgreSQL) used by the optional ``parameters.feature_id``
+    # inference path.  Credentials come from the Secret ``inference-db``.
+    db_host: str = ""
+    db_port: int = 5432
+    db_name: str = ""
+    db_user: str = ""
+    db_password: str = ""
+    db_table: str = "features"
+    db_connect_timeout: int = 3
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -159,10 +181,21 @@ class Settings:
             grpc_port=_env_int("GRPC_PORT", 5001, minimum=0),
             http_port=_env_int("HTTP_PORT", 8080, minimum=0),
             log_level=_env_str("LOG_LEVEL", "info"),
-            # One HTTP/gRPC worker process per usable core (cgroup CPU quota and
-            # CPU affinity are respected) and never more than the container
-            # memory limit can hold, capped at 4.  Each worker loads its own
-            # copy of the model (~185 MB RSS).
+            # One HTTP/gRPC worker process per usable core (cgroup quota and
+            # CPU affinity are respected), capped at 4.  Each worker loads its
+            # own copy of the (45 MB) model, so 4 workers cost well under 1 GB
+            # of RAM in total; a container limited to one CPU gets one worker.
             workers=_env_int("WEB_CONCURRENCY", _default_workers(), minimum=1),
             access_log=_env_bool("ACCESS_LOG", False),
+            server_name=_env_str("SERVER_NAME", "oip-resnet18"),
+            server_version=_env_str("SERVER_VERSION", __version__),
+            model_name=_env_optional("MODEL_NAME"),
+            model_version=_env_optional("MODEL_VERSION"),
+            db_host=_env_str("DB_HOST", ""),
+            db_port=_env_int("DB_PORT", 5432, minimum=1),
+            db_name=_env_str("DB_NAME", _env_str("POSTGRES_DB", "")),
+            db_user=_env_str("DB_USER", _env_str("POSTGRES_USER", "")),
+            db_password=_env_str("DB_PASSWORD", _env_str("POSTGRES_PASSWORD", "")),
+            db_table=_env_str("DB_TABLE", "features"),
+            db_connect_timeout=_env_int("DB_CONNECT_TIMEOUT", 3, minimum=1),
         )

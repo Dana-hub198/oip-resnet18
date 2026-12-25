@@ -1,0 +1,27 @@
+# HW2 configuration: the model name and the path to the model file are injected
+# into the inference pods as environment variables (MODEL_NAME, MODEL_PATH).
+#   MODEL_NAME  -> what GET /v2/models/<name> answers and returns as "name"
+#   MODEL_PATH  -> where the model file is read from (the PVC inference-data is
+#                  mounted read-only at /data)
+# Change MODEL_NAME and restart the Deployment (kubectl rollout restart
+# deployment/inference): the metadata starts returning the new name.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: inference-config
+  labels:
+    app: inference
+    app.kubernetes.io/part-of: oip-resnet18
+data:
+  MODEL_NAME: "resnet18"
+  MODEL_PATH: "/data/model.onnx"
+  HTTP_PORT: "8080"
+  GRPC_PORT: "5001"
+  GRPC_ENABLED: "1"
+  WEB_CONCURRENCY: "1"
+  MAX_CONCURRENCY: "2"
+  LOG_LEVEL: "info"
+  # Feature store location (credentials are in the Secret inference-db).
+  DB_HOST: "inference-db"
+  DB_PORT: "5432"
+  DB_TABLE: "features"

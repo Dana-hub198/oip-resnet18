@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -36,8 +38,9 @@ from . import __version__
 from .config import Settings
 from .engine import OnnxNumpyRuntime
 from .errors import OIPError
+from .feature_store import FeatureStore
 from .limits import LoopSemaphores
-from .model_service import ModelCard, ModelService
+from .model_service import ModelCard, ModelService, ServiceHolder
 
 logger = logging.getLogger("oip.server")
 
@@ -49,9 +52,23 @@ __all__ = ["create_app", "build_service"]
 
 
 def build_service(settings: Settings) -> ModelService:
-    """Load the model card and the ONNX graph, and return a ready service."""
+    """Load the model card and the ONNX graph, and return a ready service.
+
+    Raises :class:`FileNotFoundError` when MODEL_PATH does not exist yet; the
+    :class:`ServiceHolder` keeps retrying in that case (the model is copied to
+    a PersistentVolume by a Job while the pods are already running).
+
+    MODEL_NAME / MODEL_VERSION override the model card, so the name the server
+    advertises in its metadata is whatever the ConfigMap says.
+    """
+    if not Path(settings.model_path).is_file():
+        raise FileNotFoundError(f"model file not found at MODEL_PATH={settings.model_path!r}")
     with open(settings.model_card_path, encoding="utf-8") as fh:
         card = ModelCard.from_dict(json.load(fh))
+    if settings.model_name:
+        card = replace(card, name=settings.model_name)
+    if settings.model_version:
+        card = replace(card, version=str(settings.model_version))
     runtime = OnnxNumpyRuntime(settings.model_path)
     return ModelService(card, runtime, max_batch_size=settings.max_batch_size)
 
@@ -87,8 +104,22 @@ def _parse_json(body: bytes) -> Any:
         raise OIPError(f"request body is not valid JSON: {exc}") from None
 
 
-def _run_json_request(service: ModelService, body: bytes) -> dict[str, Any]:
+def _feature_id_of(payload: Any) -> Any:
+    """``parameters.feature_id`` of an inference request, or ``None``."""
+    if isinstance(payload, Mapping):
+        parameters = payload.get("parameters")
+        if isinstance(parameters, Mapping) and "feature_id" in parameters:
+            return parameters["feature_id"]
+    return None
+
+
+def _run_json_request(service: ModelService, body: bytes, feature_store: FeatureStore | None = None) -> dict[str, Any]:
     payload = _parse_json(body)
+    feature_id = _feature_id_of(payload)
+    if feature_id is not None and feature_store is not None:
+        # The input tensor is not in the request: it comes from PostgreSQL.
+        feature = feature_store.fetch(feature_id)
+        return service.infer_from_features(feature.feature_id, feature.datatype, feature.shape, feature.values, payload)
     return service.infer(payload)
 
 
@@ -177,9 +208,19 @@ class BodyLimitMiddleware:
         await self.app(scope, replay, send)
 
 
-def create_app(settings: Settings | None = None, service: ModelService | None = None) -> FastAPI:
-    """Application factory.  The model is loaded eagerly so that the very first
-    health check already succeeds."""
+def create_app(
+    settings: Settings | None = None,
+    service: ModelService | ServiceHolder | None = None,
+    feature_store: FeatureStore | None = None,
+) -> FastAPI:
+    """Application factory.
+
+    With an explicit ``service`` the model is used as-is (tests).  Otherwise a
+    :class:`ServiceHolder` loads the model from ``settings.model_path``: if the
+    file is not there yet (Kubernetes: the Job is still filling the PVC) the
+    application starts anyway, answers liveness, reports *not ready* on
+    ``/v2/health/ready`` and becomes ready as soon as the model is loaded.
+    """
     settings = settings or Settings.from_env()
     # Worker processes (uvicorn --workers) do not run __main__, so make sure
     # this process has a root log handler configured.
@@ -187,8 +228,15 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
         level=settings.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    if service is None:
-        service = build_service(settings)
+    if isinstance(service, ServiceHolder):
+        holder = service
+    elif service is not None:
+        holder = ServiceHolder(service=service)
+    else:
+        holder = ServiceHolder(lambda: build_service(settings))
+        holder.load()
+    service = holder
+    store = feature_store if feature_store is not None else FeatureStore(settings)
     semaphores = LoopSemaphores(settings.max_concurrency)
     grpc_state: dict[str, Any] = {}
 
@@ -202,6 +250,7 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
                     service,
                     settings.grpc_port,
                     server_name=settings.server_name,
+                    server_version=settings.server_version,
                     limiter=semaphores,
                     max_message_bytes=max(settings.max_body_bytes, 32 * 1024 * 1024),
                 )
@@ -215,6 +264,7 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
             server = grpc_state.pop("server", None)
             if server is not None:
                 await server.stop(grace=1.0)
+            holder.close()
 
     app = FastAPI(
         title="oip-resnet18",
@@ -225,6 +275,8 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes)
     app.state.settings = settings
     app.state.service = service
+    app.state.holder = holder
+    app.state.feature_store = store
 
     # ------------------------------------------------------------------ #
     # error handling: every failure is the OIP error object {"error": ...}
@@ -270,7 +322,7 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
             endpoints.append(f"gRPC inference.GRPCInferenceService on port {settings.grpc_port}")
         return {
             "name": settings.server_name,
-            "version": __version__,
+            "version": settings.server_version,
             "protocol": "Open Inference Protocol (OIP) v2",
             "specification": "https://github.com/kserve/open-inference-protocol",
             "model": service.card.name,
@@ -287,7 +339,7 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
     @app.get("/v1", include_in_schema=False)
     @app.get("/v1/", include_in_schema=False)
     async def server_metadata() -> dict[str, Any]:
-        return {"name": settings.server_name, "version": __version__, "extensions": EXTENSIONS}
+        return {"name": settings.server_name, "version": settings.server_version, "extensions": EXTENSIONS}
 
     @app.get("/v2/health/live", tags=["health"])
     @app.get("/v1/health/live", include_in_schema=False)
@@ -302,6 +354,10 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
     async def server_ready() -> JSONResponse:
         # The specification's "ready" payload uses the field name "live" (a
         # known typo); both keys are returned so either expectation holds.
+        # 503 until the model has been loaded (the readinessProbe fails and the
+        # pod is not added to the Service until then).
+        if not holder.loaded:
+            return JSONResponse({"live": True, "ready": False}, status_code=503)
         return JSONResponse({"live": True, "ready": True})
 
     # ------------------------------------------------------------------ #
@@ -348,7 +404,7 @@ def create_app(settings: Settings | None = None, service: ModelService | None = 
         # text), so it runs in the worker thread together with the inference —
         # the event loop stays free for health checks and other requests.
         async with semaphores.get():
-            result = await run_in_threadpool(_run_json_request, service, body)
+            result = await run_in_threadpool(_run_json_request, service, body, request.app.state.feature_store)
         return JSONResponse(result)
 
     return app

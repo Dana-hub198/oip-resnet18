@@ -47,6 +47,8 @@ def _status_for(exc: OIPError) -> grpc.StatusCode:
         return grpc.StatusCode.NOT_FOUND
     if exc.status_code == 413:
         return grpc.StatusCode.RESOURCE_EXHAUSTED
+    if exc.status_code == 503:
+        return grpc.StatusCode.UNAVAILABLE
     return grpc.StatusCode.INVALID_ARGUMENT
 
 
@@ -67,9 +69,11 @@ class InferenceServicer(pb_grpc.GRPCInferenceServiceServicer):
         service: ModelService,
         server_name: str = "oip-resnet18",
         limiter: LoopSemaphores | None = None,
+        server_version: str = __version__,
     ) -> None:
         self._service = service
         self._server_name = server_name
+        self._server_version = server_version
         self._limiter = limiter
 
     # -- health / metadata ------------------------------------------------ #
@@ -78,15 +82,21 @@ class InferenceServicer(pb_grpc.GRPCInferenceServiceServicer):
         return pb.ServerLiveResponse(live=True)
 
     async def ServerReady(self, request, context) -> pb.ServerReadyResponse:
-        return pb.ServerReadyResponse(ready=True)
+        # False while the model is not loaded yet (ServiceHolder.loaded).
+        return pb.ServerReadyResponse(ready=getattr(self._service, "loaded", True))
 
     async def ModelReady(self, request, context) -> pb.ModelReadyResponse:
-        card = self._service.card
+        try:
+            card = self._service.card
+        except OIPError:
+            return pb.ModelReadyResponse(ready=False)
         ready = request.name == card.name and (not request.version or request.version == card.version)
         return pb.ModelReadyResponse(ready=ready)
 
     async def ServerMetadata(self, request, context) -> pb.ServerMetadataResponse:
-        return pb.ServerMetadataResponse(name=self._server_name, version=__version__, extensions=list(EXTENSIONS))
+        return pb.ServerMetadataResponse(
+            name=self._server_name, version=self._server_version, extensions=list(EXTENSIONS)
+        )
 
     async def ModelMetadata(self, request, context) -> pb.ModelMetadataResponse:
         try:
@@ -171,6 +181,7 @@ async def start_grpc_server(
     port: int = 5001,
     *,
     server_name: str = "oip-resnet18",
+    server_version: str = __version__,
     limiter: LoopSemaphores | None = None,
     max_message_bytes: int = 32 * 1024 * 1024,
 ) -> tuple[grpc.aio.Server, int]:
@@ -185,7 +196,8 @@ async def start_grpc_server(
             ("grpc.max_send_message_length", max_message_bytes),
         ]
     )
-    pb_grpc.add_GRPCInferenceServiceServicer_to_server(InferenceServicer(service, server_name, limiter), server)
+    servicer = InferenceServicer(service, server_name, limiter, server_version)
+    pb_grpc.add_GRPCInferenceServiceServicer_to_server(servicer, server)
     bound = server.add_insecure_port(f"0.0.0.0:{port}")
     if bound == 0:
         raise RuntimeError(f"could not bind the gRPC server to port {port}")

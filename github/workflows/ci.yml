@@ -1,0 +1,183 @@
+name: ci
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  tests:
+    name: lint + tests (py${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q -r requirements-dev.txt
+
+      - name: Lint (ruff)
+        if: matrix.python == '3.12'
+        run: |
+          ruff check app loadtest scripts tests
+          ruff format --check app loadtest scripts tests
+
+      - name: Fetch the model (checksum-verified)
+        run: python scripts/fetch_model.py --out models/model.onnx
+
+      - name: Tests + coverage
+        run: python -m pytest -q --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=80
+
+      - name: Upload coverage
+        if: matrix.python == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: error
+
+  smoke:
+    name: run the server and smoke-test it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install -q --upgrade pip
+          python -m pip install -q -r requirements.txt
+
+      - name: Fetch the model
+        run: python scripts/fetch_model.py --out models/model.onnx
+
+      - name: Start the server (2 workers, like the image)
+        env:
+          WEB_CONCURRENCY: "2"
+          MAX_CONCURRENCY: "2"
+          OPENBLAS_NUM_THREADS: "1"
+        run: |
+          nohup python -m app > server.log 2>&1 &
+          echo $! > server.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/v2/health/ready > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/v2/health/ready
+
+      - name: Smoke test (REST contract, batch 1 and 2)
+        run: |
+          python scripts/smoke_test.py --url http://127.0.0.1:8080 --model resnet18
+          python scripts/smoke_test.py --url http://127.0.0.1:8080 --model resnet18 --batch 2
+
+      - name: gRPC smoke test
+        run: python scripts/grpc_check.py --host 127.0.0.1:5001 --model resnet18 --batch 2
+
+      - name: Server log
+        if: always()
+        run: tail -n 100 server.log
+
+      - name: Stop the server
+        if: always()
+        run: kill "$(cat server.pid)" 2>/dev/null || true
+
+  docker:
+    name: docker build + container smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    needs: tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: oip-resnet18:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Image metadata
+        run: |
+          docker image inspect oip-resnet18:ci --format '{{.Id}} {{.Size}} bytes'
+          docker run --rm --entrypoint python oip-resnet18:ci -c "import app, numpy, onnx, grpc; print('imports ok')"
+          docker history oip-resnet18:ci --no-trunc --format '{{.Size}} {{.CreatedBy}}' | head -12
+          test "$(docker run --rm --entrypoint id oip-resnet18:ci -u)" = "10001"
+
+      - name: Start the container
+        run: |
+          docker run -d --name oip -p 8080:8080 -p 5001:5001 --cpus=2 --memory=2g oip-resnet18:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/v2/health/ready > /dev/null; then break; fi
+            sleep 1
+          done
+          docker inspect --format '{{.State.Health.Status}}' oip
+          curl -fsS http://127.0.0.1:8080/v2/models/resnet18
+
+      - name: Smoke test inside the network namespace of the container
+        run: |
+          docker exec oip python -c "
+          import json, urllib.request
+          meta = json.load(urllib.request.urlopen('http://127.0.0.1:8080/v2/models/resnet18'))
+          print('model ready:', meta['name'], meta['versions'], meta['platform'])
+          req = json.dumps({'inputs': [{'name': 'pixel_values', 'datatype': 'FP32', 'shape': [1, 3, 224, 224], 'data': [0.0] * 150528}]}).encode()
+          r = urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8080/v2/models/resnet18/infer', data=req, headers={'Content-Type': 'application/json'}))
+          out = json.load(r)
+          print('infer:', r.status, out['outputs'][0]['shape'], len(out['outputs'][0]['data']))
+          "
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install the gRPC client
+        run: python -m pip install -q grpcio protobuf
+
+      - name: gRPC check against the container
+        run: python scripts/grpc_check.py --host 127.0.0.1:5001 --model resnet18 --batch 1
+
+      - name: Container logs
+        if: always()
+        run: docker logs --tail 100 oip
+
+      - name: Stop the container
+        if: always()
+        run: docker rm -f oip
